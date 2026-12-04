@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>JSON Diffツール</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    textarea { font-family: monospace; resize: vertical; }
+    .diff-added    { background-color: #dcfce7; border-left: 3px solid #16a34a; }
+    .diff-removed  { background-color: #fee2e2; border-left: 3px solid #dc2626; }
+    .diff-changed  { background-color: #fef9c3; border-left: 3px solid #ca8a04; }
+    .diff-same     { background-color: #f9fafb; border-left: 3px solid #9ca3af; }
+    .diff-row { padding: 3px 8px; font-family: monospace; font-size: 0.8rem; word-break: break-all; }
+  </style>
+</head>
+<body class="bg-gray-50 min-h-screen">
+  <div class="max-w-6xl mx-auto p-4">
+    <h1 class="text-2xl font-bold text-gray-800 mb-1">JSON Diffツール</h1>
+    <p class="text-gray-500 text-sm mb-4">2つのJSONを比較して差分（追加・削除・変更）をハイライト表示します。</p>
+
+    <!-- Legend -->
+    <div class="flex flex-wrap gap-3 mb-4 text-xs">
+      <span class="flex items-center gap-1"><span class="inline-block w-3 h-3 rounded bg-green-200 border-l-2 border-green-600"></span> 追加 (B only)</span>
+      <span class="flex items-center gap-1"><span class="inline-block w-3 h-3 rounded bg-red-200 border-l-2 border-red-600"></span> 削除 (A only)</span>
+      <span class="flex items-center gap-1"><span class="inline-block w-3 h-3 rounded bg-yellow-100 border-l-2 border-yellow-600"></span> 変更</span>
+      <span class="flex items-center gap-1"><span class="inline-block w-3 h-3 rounded bg-gray-50 border-l-2 border-gray-400"></span> 未変更</span>
+    </div>
+
+    <!-- Input area -->
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+      <div class="bg-white rounded-lg shadow-sm border border-gray-200 p-4">
+        <div class="flex items-center justify-between mb-2">
+          <label class="text-sm font-semibold text-gray-700" for="jsonA">JSON A（元）</label>
+          <div class="flex gap-2">
+            <button onclick="loadSampleA()" class="text-xs px-2 py-1 bg-gray-100 hover:bg-gray-200 rounded transition-colors">サンプル</button>
+            <button onclick="copyText('jsonA')" class="text-xs px-2 py-1 bg-gray-100 hover:bg-gray-200 rounded transition-colors">コピー</button>
+          </div>
+        </div>
+        <textarea id="jsonA" rows="10" class="w-full border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400" placeholder='{"key": "value"}' aria-label="JSON A"></textarea>
+        <div id="errorA" class="hidden text-red-600 text-xs mt-1" role="alert"></div>
+      </div>
+      <div class="bg-white rounded-lg shadow-sm border border-gray-200 p-4">
+        <div class="flex items-center justify-between mb-2">
+          <label class="text-sm font-semibold text-gray-700" for="jsonB">JSON B（新）</label>
+          <div class="flex gap-2">
+            <button onclick="loadSampleB()" class="text-xs px-2 py-1 bg-gray-100 hover:bg-gray-200 rounded transition-colors">サンプル</button>
+            <button onclick="copyText('jsonB')" class="text-xs px-2 py-1 bg-gray-100 hover:bg-gray-200 rounded transition-colors">コピー</button>
+          </div>
+        </div>
+        <textarea id="jsonB" rows="10" class="w-full border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400" placeholder='{"key": "value"}' aria-label="JSON B"></textarea>
+        <div id="errorB" class="hidden text-red-600 text-xs mt-1" role="alert"></div>
+      </div>
+    </div>
+
+    <div class="flex gap-3 mb-4">
+      <button onclick="compare()" class="px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg shadow transition-colors">比較</button>
+      <button onclick="copyDiff()" class="px-4 py-2 bg-gray-200 hover:bg-gray-300 text-gray-700 rounded-lg transition-colors text-sm">差分コピー</button>
+      <label class="flex items-center gap-2 cursor-pointer select-none text-sm text-gray-600">
+        <input type="checkbox" id="hideUnchanged"> 未変更を非表示
+      </label>
+    </div>
+
+    <!-- Summary -->
+    <div id="summary" class="hidden bg-white rounded-lg shadow-sm border border-gray-200 p-3 mb-4 flex flex-wrap gap-4 text-sm">
+      <span>追加: <strong id="countAdded" class="text-green-700">0</strong></span>
+      <span>削除: <strong id="countRemoved" class="text-red-700">0</strong></span>
+      <span>変更: <strong id="countChanged" class="text-yellow-700">0</strong></span>
+      <span>未変更: <strong id="countSame" class="text-gray-500">0</strong></span>
+    </div>
+
+    <!-- Diff output -->
+    <div id="diffOutput" class="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden" aria-live="polite" aria-label="差分表示"></div>
+  </div>
+
+  <script>
+    let lastDiffRows = [];
+
+    const sampleA = {
+      "user": {
+        "id": 1,
+        "name": "Alice",
+        "email": "alice@example.com",
+        "address": { "city": "Tokyo", "zip": "100-0001" }
+      },
+      "scores": [10, 20, 30],
+      "active": true,
+      "note": "original"
+    };
+
+    const sampleB = {
+      "user": {
+        "id": 1,
+        "name": "Alice Smith",
+        "address": { "city": "Osaka", "zip": "530-0001", "country": "JP" }
+      },
+      "scores": [10, 20, 40],
+      "active": false,
+      "tags": ["vip", "new"],
+      "note": "original"
+    };
+
+    function loadSampleA() {
+      document.getElementById('jsonA').value = JSON.stringify(sampleA, null, 2);
+    }
+    function loadSampleB() {
+      document.getElementById('jsonB').value = JSON.stringify(sampleB, null, 2);
+    }
+
+    function copyText(id) {
+      const val = document.getElementById(id).value;
+      navigator.clipboard.writeText(val).catch(() => {});
+    }
+
+    function copyDiff() {
+      const lines = lastDiffRows.map(r => `${r.type.toUpperCase().padEnd(8)} ${r.key}: ${r.aVal !== undefined ? JSON.stringify(r.aVal) : ''} ${r.bVal !== undefined ? '→ ' + JSON.stringify(r.bVal) : ''}`);
+      navigator.clipboard.writeText(lines.join('\n')).catch(() => {});
+    }
+
+    function flattenObject(obj, prefix) {
+      const result = {};
+      function walk(o, p) {
+        if (o === null || typeof o !== 'object') {
+          result[p] = o;
+          return;
+        }
+        if (Array.isArray(o)) {
+          o.forEach((v, i) => walk(v, p + '[' + i + ']'));
+          return;
+        }
+        Object.keys(o).forEach(k => walk(o[k], p ? p + '.' + k : k));
+      }
+      walk(obj, prefix || '');
+      return result;
+    }
+
+    function compare() {
+      const aText = document.getElementById('jsonA').value.trim();
+      const bText = document.getElementById('jsonB').value.trim();
+      const errA = document.getElementById('errorA');
+      const errB = document.getElementById('errorB');
+      errA.classList.add('hidden'); errA.textContent = '';
+      errB.classList.add('hidden'); errB.textContent = '';
+
+      let objA, objB;
+      try { objA = JSON.parse(aText); } catch(e) {
+        errA.textContent = 'JSON構文エラー: ' + e.message;
+        errA.classList.remove('hidden');
+        return;
+      }
+      try { objB = JSON.parse(bText); } catch(e) {
+        errB.textContent = 'JSON構文エラー: ' + e.message;
+        errB.classList.remove('hidden');
+        return;
+      }
+
+      const flatA = flattenObject(objA);
+      const flatB = flattenObject(objB);
+      const allKeys = new Set([...Object.keys(flatA), ...Object.keys(flatB)]);
+      const rows = [];
+      allKeys.forEach(k => {
+        if (k in flatA && k in flatB) {
+          const av = JSON.stringify(flatA[k]);
+          const bv = JSON.stringify(flatB[k]);
+          rows.push({ type: av === bv ? 'same' : 'changed', key: k, aVal: flatA[k], bVal: flatB[k] });
+        } else if (k in flatA) {
+          rows.push({ type: 'removed', key: k, aVal: flatA[k], bVal: undefined });
+        } else {
+          rows.push({ type: 'added', key: k, aVal: undefined, bVal: flatB[k] });
+        }
+      });
+      rows.sort((a, b) => a.key.localeCompare(b.key));
+      lastDiffRows = rows;
+      renderDiff(rows);
+    }
+
+    function renderDiff(rows) {
+      const hideUnchanged = document.getElementById('hideUnchanged').checked;
+      const output = document.getElementById('diffOutput');
+      output.innerHTML = '';
+
+      let cAdded = 0, cRemoved = 0, cChanged = 0, cSame = 0;
+      rows.forEach(r => {
+        if (r.type === 'added') cAdded++;
+        else if (r.type === 'removed') cRemoved++;
+        else if (r.type === 'changed') cChanged++;
+        else cSame++;
+      });
+
+      document.getElementById('countAdded').textContent = cAdded;
+      document.getElementById('countRemoved').textContent = cRemoved;
+      document.getElementById('countChanged').textContent = cChanged;
+      document.getElementById('countSame').textContent = cSame;
+      document.getElementById('summary').classList.remove('hidden');
+
+      const visible = rows.filter(r => !hideUnchanged || r.type !== 'same');
+      if (visible.length === 0) {
+        const el = document.createElement('div');
+        el.className = 'p-6 text-center text-gray-400 text-sm';
+        el.textContent = hideUnchanged ? '差分なし（2つのJSONは同一です）' : 'データなし';
+        output.appendChild(el);
+        return;
+      }
+
+      visible.forEach(r => {
+        const row = document.createElement('div');
+        const cls = { added: 'diff-added', removed: 'diff-removed', changed: 'diff-changed', same: 'diff-same' };
+        row.className = `diff-row ${cls[r.type]}`;
+
+        const icon = { added: '+ ', removed: '- ', changed: '~ ', same: '  ' };
+        const keyEl = document.createElement('span');
+        keyEl.className = 'font-semibold';
+        keyEl.textContent = icon[r.type] + r.key + ': ';
+
+        const valEl = document.createElement('span');
+        if (r.type === 'changed') {
+          valEl.textContent = JSON.stringify(r.aVal) + ' → ' + JSON.stringify(r.bVal);
+        } else if (r.type === 'removed') {
+          valEl.textContent = JSON.stringify(r.aVal);
+        } else {
+          valEl.textContent = JSON.stringify(r.bVal !== undefined ? r.bVal : r.aVal);
+        }
+
+        row.appendChild(keyEl);
+        row.appendChild(valEl);
+        output.appendChild(row);
+      });
+    }
+
+    document.getElementById('hideUnchanged').addEventListener('change', () => {
+      if (lastDiffRows.length) renderDiff(lastDiffRows);
+    });
+
+    // Load samples on start
+    loadSampleA();
+    loadSampleB();
+  </script>
+</body>
+</html>
